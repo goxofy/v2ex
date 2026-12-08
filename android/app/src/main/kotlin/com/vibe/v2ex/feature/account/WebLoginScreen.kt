@@ -109,7 +109,7 @@ fun WebLoginScreen(
     if (help) AlertDialog(
         onDismissRequest = { help = false },
         title = { Text("网页登录帮助") },
-        text = { Text("请更新 Android System WebView 和 Chrome。验证过程中保持网络稳定，避免切换 VPN、代理或网络。\n\n内嵌浏览器可能受到网站限制，App 无法保证通过 Cloudflare 验证。系统浏览器可以辅助排查，但其中的登录状态不会自动同步回 App。\n\n如果验证码持续异常，可以重置网页登录后再试。") },
+        text = { Text("网页已登录但没有返回 App 时，请点“重新确认”，它会保留当前会话并访问设置页。不要用“刷新”代替确认；刷新可能重新打开登录页。\n\n请更新 Android System WebView 和 Chrome。验证过程中保持网络稳定，避免切换 VPN、代理或网络。\n\n内嵌浏览器可能受到网站限制，App 无法保证通过 Cloudflare 验证。系统浏览器可以辅助排查，但其中的登录状态不会自动同步回 App。\n\n如果验证码持续异常，可以重置网页登录后再试。") },
         confirmButton = { TextButton(onClick = { help = false }) { Text("知道了") } },
         dismissButton = { TextButton(enabled = browserReady && !resetting, onClick = { help = false; confirmReset = true }) { Text("重置网页登录") } },
     )
@@ -146,23 +146,38 @@ fun WebLoginScreen(
     )
 
     Scaffold(topBar = {
-        TopAppBar(
-            title = { Text(if (resetting) "正在重置…" else if (verifying) "正在确认登录…" else "网页登录") },
-            actions = {
-                TextButton(enabled = browserReady && !resetting, onClick = {
+        Column {
+            TopAppBar(
+                title = { Text(if (resetting) "正在重置…" else if (verifying) "正在确认登录…" else "网页登录") },
+                actions = {
+                    TextButton(enabled = browserReady && !resetting, onClick = {
+                        val view = browser ?: return@TextButton
+                        candidate = null
+                        message = null
+                        val state = view.tag as WebLoginBrowserState
+                        val target = state.refreshUrl(view.url)
+                        state.navigated()
+                        // Explicit GET, never WebView.reload() of a previously submitted login form.
+                        view.loadUrl(target, mapOf("Cache-Control" to "no-cache"))
+                    }) { Text("刷新") }
+                    TextButton(onClick = { help = true }) { Text("帮助") }
+                    IconButton(onClick = onCancel) { Icon(Icons.Filled.Close, contentDescription = "关闭") }
+                },
+            )
+            TextButton(
+                modifier = Modifier.fillMaxWidth(),
+                enabled = browserReady && !resetting && !verifying && candidate == null,
+                onClick = {
                     val view = browser ?: return@TextButton
-                    candidate = null
-                    message = null
                     val state = view.tag as WebLoginBrowserState
-                    val target = state.refreshUrl(view.url)
-                    state.navigated()
-                    // Explicit GET, never WebView.reload() of a previously submitted login form.
+                    val target = state.beginConfirmation() ?: return@TextButton
+                    candidate = null
+                    message = "正在当前浏览器中确认设置页…"
+                    // Keep this WebView and its cookies; never reload a login POST or reset browser data.
                     view.loadUrl(target, mapOf("Cache-Control" to "no-cache"))
-                }) { Text("刷新") }
-                TextButton(onClick = { help = true }) { Text("帮助") }
-                IconButton(onClick = onCancel) { Icon(Icons.Filled.Close, contentDescription = "关闭") }
-            },
-        )
+                },
+            ) { Text("重新确认") }
+        }
     }) { padding ->
         Box(Modifier.fillMaxSize().padding(padding)) {
             AndroidView(
@@ -196,7 +211,7 @@ fun WebLoginScreen(
                                 if (!state.accepts(token) || browser !== view || view.url != url || candidate != null) return@evaluateJavascript
                                 val evidence = BrowserLoginEvidence.fromJavascript(raw)
                                 if (evidence == null) {
-                                    message = "无法读取网页登录状态，请刷新重试。[DOM_READ]"
+                                    message = "无法读取网页登录状态，请点重新确认。[DOM_READ]"
                                     return@evaluateJavascript
                                 }
                                 when (val action = state.inspect(evidence, url)) {
@@ -214,7 +229,7 @@ fun WebLoginScreen(
                                             state.accepts(token) && browser === view && view.url == url
                                         }
                                         if (confirmed == null) {
-                                            message = "设置页已加载，但会话数据不完整，请刷新重试。[SESSION_DATA]"
+                                            message = "设置页已加载，但会话数据不完整，请点重新确认。[SESSION_DATA]"
                                         } else {
                                             cookies.flush()
                                             candidate = confirmed
