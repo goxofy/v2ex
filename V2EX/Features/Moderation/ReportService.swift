@@ -18,10 +18,10 @@ enum ReportService {
     static let supportEmail = "hi@xinghelee.com"
 
     /// 隐私政策。Apple 5.1.1(i) 要求它同时在 App Store Connect 和 App 内可达。
-    static let privacyPolicyURL = URL(string: "https://xinghelee.github.io/v2ex/privacy.html")!
+    static let privacyPolicyURL = URL(string: "https://github.com/goxofy/v2ex/blob/main/docs/privacy.md")!
 
     /// 使用条款的网页版。App 内有完整的原生页面，这个给需要外部链接的场合。
-    static let termsURL = URL(string: "https://xinghelee.github.io/v2ex/terms.html")!
+    static let termsURL = URL(string: "https://github.com/goxofy/v2ex/blob/main/docs/terms.md")!
 
     static var endpoint: URL? {
         guard !endpointString.isEmpty else { return nil }

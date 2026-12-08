@@ -29,7 +29,7 @@ enum class WebSessionVerification { AUTHENTICATED, SIGNED_OUT, UNVERIFIED }
 internal object WebLoginPage {
     const val BASE = "https://www.v2ex.com"
     // Restrict identity evidence to site-owned account navigation, never topic authors.
-    const val ACCOUNT_LINKS = "#Top a.top[href], #Top a.avatar[href], .site-nav a[href], #site-header-menu a[href]"
+    const val ACCOUNT_LINKS = "#Top a[href], .site-nav a[href], #site-header-menu a[href]"
     private val usernamePattern = Regex("[A-Za-z0-9_]{1,100}")
 
     fun isSite(url: String?): Boolean = url?.toHttpUrlOrNull()?.let {
@@ -40,7 +40,7 @@ internal object WebLoginPage {
 
     fun validUsername(value: String): Boolean = usernamePattern.matches(value)
 
-    fun isSettings(url: String?): Boolean = isSite(url) && url?.toHttpUrlOrNull()?.encodedPath == "/settings"
+    fun isSettings(url: String?): Boolean = isSite(url) && url?.toHttpUrlOrNull()?.encodedPath?.trimEnd('/') == "/settings"
 
     fun classify(html: String, base: HttpUrl, username: String): WebSessionVerification =
         when (BrowserLoginEvidence.fromHtml(html, base).reason(username)) {

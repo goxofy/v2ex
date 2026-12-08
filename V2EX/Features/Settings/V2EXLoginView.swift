@@ -416,8 +416,8 @@ private struct WebLoginSheet: View {
     @EnvironmentObject private var session: V2EXSessionStore
     @Environment(\.dismiss) private var dismiss
 
-    /// 网页端登录表单已消失、正在验证会话（可能一两秒），期间显示浮层提示。
     @State private var isVerifying = false
+    @State private var loginMessage: String?
     /// 「粘贴」按钮 → WKWebView 的注入通道（长按菜单在部分真机上弹不出来）。
     @StateObject private var webProxy = WebLoginProxy()
 
@@ -469,17 +469,33 @@ private struct WebLoginSheet: View {
 
             Divider().opacity(0.3)
 
+            HStack(spacing: 8) {
+                if let loginMessage {
+                    Text(loginMessage)
+                        .font(.caption)
+                        .foregroundStyle(Theme.muted)
+                }
+                Spacer(minLength: 0)
+                Button("重新确认") { webProxy.confirmLogin() }
+                    .font(.system(size: 13, weight: .semibold))
+                    .disabled(isVerifying)
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 8)
+
             WebLoginView(onLoggedIn: { cookie, username in
                 session.save(cookie: cookie, username: username)
             }, onVerifyingChanged: { verifying in
                 isVerifying = verifying
+            }, onMessageChanged: { message in
+                loginMessage = message
             }, proxy: webProxy)
             .overlay(alignment: .bottom) {
                 if isVerifying {
                     HStack(spacing: 10) {
                         ProgressView()
                             .controlSize(.small)
-                        Text("登录成功，正在验证会话…")
+                        Text("正在确认登录状态…")
                             .font(.system(size: 13, weight: .medium))
                             .foregroundStyle(Theme.ink)
                     }

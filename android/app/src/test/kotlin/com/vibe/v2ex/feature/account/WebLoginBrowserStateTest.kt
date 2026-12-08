@@ -12,6 +12,30 @@ class WebLoginBrowserStateTest {
     private val settingsUrl = "${WebLoginPage.BASE}/settings"
     private val evidence = BrowserLoginEvidence(1, "/settings", false, false, listOf("fixture_user"))
 
+    @Test fun signedInDocumentAtSigninOnlyStartsSettingsConfirmation(): Unit {
+        val state = WebLoginBrowserState()
+        state.initialize { }
+        val signin = "${WebLoginPage.BASE}/signin"
+        assertEquals(BrowserLoginAction.Wait(BrowserLoginReason.LOGIN_REQUIRED), state.inspect(evidence.copy(path = "/signin", loginForm = true), signin))
+        assertEquals(BrowserLoginAction.OpenSettings, state.inspect(evidence.copy(path = "/signin"), signin))
+        assertEquals(BrowserLoginAction.Wait(BrowserLoginReason.SETTINGS_PAGE), state.inspect(evidence.copy(path = "/signin"), signin))
+        state.navigated()
+        assertEquals(BrowserLoginAction.Confirm("fixture_user"), state.inspect(evidence, settingsUrl))
+    }
+
+    @Test fun observationWakeupsAreBoundedAndInvalidatedByNavigationAndRelease(): Unit {
+        val state = WebLoginBrowserState()
+        state.initialize { }
+        val first = state.current()
+        repeat(64) { assertTrue(state.observe(first)) }
+        assertFalse(state.observe(first))
+        val next = state.navigated()
+        assertFalse(state.observe(first))
+        assertTrue(state.observe(next))
+        state.release()
+        assertFalse(state.observe(next))
+    }
+
     @Test fun generalTabWithoutProfileFormCompletesBrowserConfirmation(): Unit {
         val state = WebLoginBrowserState()
         state.initialize { }

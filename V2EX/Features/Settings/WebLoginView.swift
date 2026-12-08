@@ -1,17 +1,15 @@
 import SwiftUI
 import WebKit
 
-/// SwiftUI 层操控内嵌 WKWebView 的把手。长按编辑菜单在部分系统版本的内嵌
-/// WebView 里弹不出来（真机反馈：iOS 18 无法长按粘贴账号密码），所以粘贴
-/// 不走系统菜单——外层按钮经由这里把剪贴板文本直接注入网页的输入框。
+/// Retains the native editor's paste workaround without reading page credentials.
 @MainActor
 final class WebLoginProxy: ObservableObject {
     fileprivate weak var webView: WKWebView?
+    fileprivate var reconfirm: (() -> Void)?
 
-    /// 把剪贴板文本插到当前聚焦输入框的光标处。没有聚焦的输入框时落到
-    /// 第一个空着的可见文本框——点「粘贴」的意图很明确，不该因为没先点
-    /// 输入框而毫无反应。
-    func pasteClipboard() {
+    func confirmLogin() -> Void { reconfirm?() }
+
+    func pasteClipboard() -> Void {
         guard let webView,
               let text = UIPasteboard.general.string, !text.isEmpty,
               let encoded = try? String(data: JSONEncoder().encode([text]), encoding: .utf8) else { return }
@@ -42,185 +40,242 @@ final class WebLoginProxy: ObservableObject {
     }
 }
 
-/// 网页登录容器：内嵌 WKWebView 加载 v2ex.com/signin，用户像用浏览器一样
-/// 登录（验证码、两步验证都正常）。判定成功的唯一标准是拿 WebView 的 cookie
-/// 请求 `/settings` 能停在 `/settings`——页面长得像已登录不算数，两步验证没走完
-/// 时页面同样是那个样子。确认后把完整会话 cookie 交给 `V2EXSessionStore`。
+/// Confirm authentication inside the same browser that completed the login/challenge.
 struct WebLoginView: UIViewRepresentable {
-    /// 登录成功回调：cookie 字符串 + 用户名（从页面提取）。
     var onLoggedIn: (String, String) -> Void
-    /// 登录表单已消失、正在验证会话时为 true。验证含重试与一次网络请求，
-    /// 可能持续一两秒，外层用它显示 loading，避免看起来像卡住。
     var onVerifyingChanged: (Bool) -> Void = { _ in }
-    /// 外层「粘贴」按钮的通道；见 [WebLoginProxy]。
+    var onMessageChanged: (String?) -> Void = { _ in }
     var proxy: WebLoginProxy?
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeUIView(context: Context) -> WKWebView {
         let webView = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
-        webView.navigationDelegate = context.coordinator
-        webView.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1"
         context.coordinator.attach(to: webView)
-        proxy?.webView = webView
-        webView.load(URLRequest(url: V2EXEndpoint.url("/signin")))
+        context.coordinator.load(V2EXEndpoint.url("/signin"))
         return webView
     }
 
-    func updateUIView(_ webView: WKWebView, context: Context) {
-        // 外层视图重建时会带来新的 proxy 实例，这里重新接上。
-        proxy?.webView = webView
+    func updateUIView(_ webView: WKWebView, context: Context) -> Void {
+        context.coordinator.update(self)
     }
 
-    static func dismantleUIView(_ uiView: WKWebView, coordinator: Coordinator) {
-        uiView.configuration.websiteDataStore.httpCookieStore.remove(coordinator)
+    static func dismantleUIView(_ uiView: WKWebView, coordinator: Coordinator) -> Void {
         coordinator.detach()
     }
 
-    final class Coordinator: NSObject, WKNavigationDelegate, WKHTTPCookieStoreObserver {
-        private let parent: WebLoginView
+    @MainActor
+    final class Coordinator: NSObject, WKNavigationDelegate, WKHTTPCookieStoreObserver, WKScriptMessageHandler {
+        private var parent: WebLoginView
         private weak var webView: WKWebView?
-        private var notified = false
-        private var isChecking = false
-        private var hasFinishedNavigation = false
-        private var isVerifyingUI = false
+        private var state: WebLoginState
+        private var activeNavigation: WKNavigation?
+        private var checking: UInt64?
+        private var pending: DispatchWorkItem?
+        private var timeout: DispatchWorkItem?
+        private var isVerifying = false
 
-        init(_ parent: WebLoginView) { self.parent = parent }
-
-        func attach(to webView: WKWebView) {
-            self.webView = webView
-            webView.configuration.websiteDataStore.httpCookieStore.add(self)
+        init(_ parent: WebLoginView) {
+            self.parent = parent
+            state = WebLoginState(base: V2EXEndpoint.url("/"))
         }
 
-        func detach() {
+        func attach(to webView: WKWebView) -> Void {
+            self.webView = webView
+            webView.navigationDelegate = self
+            webView.configuration.websiteDataStore.httpCookieStore.add(self)
+            webView.configuration.userContentController.add(self, name: "loginChanged")
+            update(parent)
+        }
+
+        func update(_ parent: WebLoginView) -> Void {
+            if self.parent.proxy !== parent.proxy { self.parent.proxy?.reconfirm = nil }
+            self.parent = parent
+            parent.proxy?.webView = webView
+            parent.proxy?.reconfirm = { [weak self] in self?.confirmAgain() }
+            if WebLoginState.origin(state.base) != WebLoginState.origin(V2EXEndpoint.url("/")) {
+                state.release()
+                pending?.cancel()
+                timeout?.cancel()
+                webView?.stopLoading()
+            }
+        }
+
+        func detach() -> Void {
+            state.release()
+            pending?.cancel()
+            timeout?.cancel()
+            parent.proxy?.reconfirm = nil
+            parent.proxy?.webView = nil
+            webView?.configuration.websiteDataStore.httpCookieStore.remove(self)
+            webView?.configuration.userContentController.removeScriptMessageHandler(forName: "loginChanged")
+            webView?.navigationDelegate = nil
+            webView?.stopLoading()
             webView = nil
         }
 
-        func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
-            hasFinishedNavigation = false
+        func load(_ url: URL) -> Void {
+            invalidateNavigation()
+            var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
+            request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
+            activeNavigation = webView?.load(request)
         }
 
-        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-            hasFinishedNavigation = true
-            detectLogin(in: webView, retriesRemaining: 6)
+        private func confirmAgain() -> Void {
+            guard webView != nil,
+                  WebLoginState.origin(state.base) == WebLoginState.origin(V2EXEndpoint.url("/")) else { return }
+            // A new GET, never reload a previously submitted login or two-factor form.
+            load(state.settingsURL)
         }
 
-        func cookiesDidChange(in cookieStore: WKHTTPCookieStore) {
-            // 有些登录方式只更新 Cookie 或原地替换页面，不一定产生可依赖的 URL 跳转。
-            DispatchQueue.main.async { [weak self] in
-                guard let self, self.hasFinishedNavigation, let webView = self.webView else { return }
-                self.detectLogin(in: webView, retriesRemaining: 6)
+        private func invalidateNavigation() -> Void {
+            state.navigated()
+            checking = nil
+            pending?.cancel()
+            timeout?.cancel()
+        }
+
+        func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                     decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) -> Void {
+            if action.targetFrame?.isMainFrame == true { invalidateNavigation() }
+            decisionHandler(.allow)
+        }
+
+        func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) -> Void {
+            invalidateNavigation()
+            activeNavigation = navigation
+            parent.onMessageChanged(nil)
+            setVerifying(state.expectedUsername != nil)
+            let token = state.generation
+            let work = DispatchWorkItem { [weak self] in
+                guard let self, self.state.generation == token, !self.state.ready else { return }
+                self.setVerifying(false)
+                self.parent.onMessageChanged("网页加载较慢，请完成验证后点重新确认。[MAIN_TIMEOUT]")
             }
+            timeout = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 20, execute: work)
         }
 
-        /// V2EX 有时会在 `/signin` 这个地址直接返回登录后的首页，所以不能只靠
-        /// URL 跳转判断。这里等登录表单消失后抓取 Cookie，再访问 `/settings`
-        /// 验证会话确实有效；Cookie 写入稍有延迟时会短暂重试。
-        private func detectLogin(in webView: WKWebView, retriesRemaining: Int) {
-            guard let host = webView.url?.host?.lowercased(),
-                  V2EXEndpoint.siteHosts.contains(host) else { return }
-            // 两步验证页顶部已经渲染登录态导航，会话却只是半登录——而且它的表单
-            // action 是 /2fa、验证码输入框不是 password，下面的 loginFormVisible
-            // 一个都探测不到。在这里判成功会把一个发不了帖的 cookie 存进 Keychain，
-            // 所以这个路径直接跳过；用户提交验证码离开本页后自然会再触发一次。
-            guard webView.url?.path != "/2fa" else {
-                setVerifying(false)
-                return
+        func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
+                     decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) -> Void {
+            if response.isForMainFrame {
+                let http = response.response as? HTTPURLResponse
+                let challenge = http?.value(forHTTPHeaderField: "cf-mitigated")?.lowercased() == "challenge"
+                state.received(url: http?.url, status: http?.statusCode ?? 0, challenge: challenge)
+                if challenge || http?.statusCode != 200 {
+                    setVerifying(false)
+                    parent.onMessageChanged("网页尚未通过验证或加载失败，请在网页中处理后重新确认。[MAIN_HTTP]")
+                }
             }
-            guard !notified, !isChecking else { return }
-            isChecking = true
+            decisionHandler(.allow)
+        }
 
-            webView.evaluateJavaScript("""
-                (function() {
-                    var loginForm = document.querySelector('form[action*="signin"], input[type="password"]');
-                    var memberLinks = Array.from(document.querySelectorAll('a[href^="/member/"]'));
-                    var member = memberLinks.find(function(link) {
-                        var inHeader = link.closest('#Top, header, #site-header-menu, .site-nav');
-                        var top = link.getBoundingClientRect().top;
-                        return !!inHeader || (top >= 0 && top < 180);
-                    });
-                    var avatar = member ? member.querySelector('img[alt]') : null;
-                    var identity = member
-                        ? (avatar ? avatar.getAttribute('alt') : member.getAttribute('href'))
-                        : '';
-                    return {
-                        loginFormVisible: !!loginForm,
-                        identity: identity || ''
-                    };
-                })()
-            """) { [weak self, weak webView] result, _ in
-                guard let self, let webView, !self.notified else { return }
-                let page = result as? [String: Any]
-                let loginFormVisible = page?["loginFormVisible"] as? Bool ?? true
-                let username = (page?["identity"] as? String ?? "")
-                    .replacingOccurrences(of: "/member/", with: "")
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) -> Void {
+            guard navigation === activeNavigation else { return }
+            timeout?.cancel()
+            state.finished(url: webView.url)
+            setVerifying(false)
+            guard state.accepts(state.generation) else { return }
+            webView.evaluateJavaScript(WebLoginEvidence.observationScript(token: state.generation), completionHandler: nil)
+            scheduleCheck()
+        }
 
-                webView.configuration.websiteDataStore.httpCookieStore.getAllCookies { cookies in
-                    DispatchQueue.main.async {
-                        guard !self.notified else { return }
-                        self.isChecking = false
-                        // 表单一消失就进入"验证中"，重试或网络验证期间保持显示。
-                        self.setVerifying(!loginFormVisible)
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) -> Void {
+            navigationFailed(navigation)
+        }
 
-                        let activeV2EXCookies = cookies.filter { cookie in
-                            V2EXEndpoint.isSessionCookie(domain: cookie.domain) &&
-                            (cookie.expiresDate.map { $0 > Date() } ?? true)
-                        }
-                        let cookie = activeV2EXCookies
-                            .map { "\($0.name)=\($0.value)" }
-                            .joined(separator: "; ")
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) -> Void {
+            navigationFailed(navigation)
+        }
 
-                        // 登录表单消失只说明离开了表单页，页面顶部出现登录态导航也
-                        // 只是「看起来像」——两步验证没走完时同样是这个样子。会话是否
-                        // 真的可用一律以能否停在 /settings 为准，别用页面外观下结论。
-                        guard !loginFormVisible, !cookie.isEmpty else {
-                            self.scheduleRetry(
-                                in: webView,
-                                retriesRemaining: retriesRemaining
-                            )
+        private func navigationFailed(_ navigation: WKNavigation?) -> Void {
+            guard navigation === activeNavigation else { return }
+            state.fail()
+            timeout?.cancel()
+            pending?.cancel()
+            checking = nil
+            setVerifying(false)
+            parent.onMessageChanged("网页加载失败，请检查网络后重新确认。[MAIN_NETWORK]")
+        }
+
+        func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) -> Void {
+            guard message.frameInfo.isMainFrame, let token = message.body as? String,
+                  token == String(state.generation) else { return }
+            scheduleCheck()
+        }
+
+        func cookiesDidChange(in cookieStore: WKHTTPCookieStore) -> Void {
+            scheduleCheck()
+        }
+
+        private func scheduleCheck() -> Void {
+            guard state.accepts(state.generation) else { return }
+            pending?.cancel()
+            let token = state.generation
+            let work = DispatchWorkItem { [weak self] in
+                guard let self, self.state.accepts(token) else { return }
+                self.detectLogin()
+            }
+            pending = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
+        }
+
+        private func detectLogin() -> Void {
+            guard checking == nil, let webView, state.isSite(webView.url),
+                  WebLoginState.origin(state.base) == WebLoginState.origin(V2EXEndpoint.url("/")),
+                  let token = state.beginCheck() else { return }
+            let url = webView.url
+            checking = token
+            webView.evaluateJavaScript(WebLoginEvidence.script) { [weak self, weak webView] result, _ in
+                guard let self, let webView, self.state.accepts(token), webView.url == url else { return }
+                self.checking = nil
+                guard let evidence = WebLoginEvidence.decode(result) else {
+                    self.parent.onMessageChanged("无法读取网页登录状态，请重新确认。[DOM_READ]")
+                    return
+                }
+                switch self.state.inspect(evidence, url: url) {
+                case .openSettings:
+                    self.setVerifying(true)
+                    self.load(self.state.settingsURL)
+                case .wait(let message):
+                    self.setVerifying(false)
+                    self.parent.onMessageChanged(message)
+                case .confirm(let username):
+                    self.checking = token
+                    webView.configuration.websiteDataStore.httpCookieStore.getAllCookies { [weak self, weak webView] cookies in
+                        guard let self, let webView, self.state.accepts(token), webView.url == url,
+                              WebLoginState.origin(self.state.base) == WebLoginState.origin(V2EXEndpoint.url("/")) else { return }
+                        let cookie = self.state.cookieHeader(cookies)
+                        guard !cookie.isEmpty else {
+                            self.checking = nil
+                            self.parent.onMessageChanged("尚未取得登录 Cookie，请重新确认。[SESSION_DATA]")
                             return
                         }
-
-                        self.isChecking = true
-                        Task {
-                            let sessionIsValid = await V2EXClient.shared.verifySession(cookie: cookie)
-                            await MainActor.run {
-                                guard !self.notified else { return }
-                                self.isChecking = false
-                                if sessionIsValid {
-                                    self.notified = true
-                                    self.parent.onLoggedIn(cookie, username)
-                                } else {
-                                    self.scheduleRetry(
-                                        in: webView,
-                                        retriesRemaining: retriesRemaining
-                                    )
-                                }
+                        // Cookie retrieval is asynchronous; re-check the account and page before saving.
+                        webView.evaluateJavaScript(WebLoginEvidence.script) { [weak self, weak webView] result, _ in
+                            guard let self, let webView, self.state.accepts(token), webView.url == url,
+                                  WebLoginState.origin(self.state.base) == WebLoginState.origin(V2EXEndpoint.url("/")) else { return }
+                            self.checking = nil
+                            guard let latest = WebLoginEvidence.decode(result),
+                                  self.state.inspect(latest, url: url) == .confirm(username) else {
+                                self.parent.onMessageChanged("网页登录状态已变化，请重新确认。[PAGE_CHANGED]")
+                                return
                             }
+                            guard self.state.complete(token: token) else { return }
+                            self.pending?.cancel()
+                            self.setVerifying(false)
+                            self.parent.onMessageChanged(nil)
+                            self.parent.onLoggedIn(cookie, username)
                         }
                     }
                 }
             }
         }
 
-        private func setVerifying(_ verifying: Bool) {
-            guard isVerifyingUI != verifying else { return }
-            isVerifyingUI = verifying
+        private func setVerifying(_ verifying: Bool) -> Void {
+            guard isVerifying != verifying else { return }
+            isVerifying = verifying
             parent.onVerifyingChanged(verifying)
-        }
-
-        private func scheduleRetry(in webView: WKWebView, retriesRemaining: Int) {
-            isChecking = false
-            guard retriesRemaining > 0 else {
-                // 重试用尽仍没确认登录：收起提示，避免一直转圈。
-                setVerifying(false)
-                return
-            }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self, weak webView] in
-                guard let self, let webView else { return }
-                self.detectLogin(in: webView, retriesRemaining: retriesRemaining - 1)
-            }
         }
     }
 }
