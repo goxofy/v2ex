@@ -23,6 +23,58 @@ class WebLoginBrowserStateTest {
         assertEquals(BrowserLoginAction.Confirm("fixture_user"), state.inspect(evidence, settingsUrl))
     }
 
+    @Test fun manualConfirmationFromUnrecognizedSigninTargetsSettingsAndInvalidatesCallbacks(): Unit {
+        val state = WebLoginBrowserState()
+        state.initialize { }
+        val signin = "${WebLoginPage.BASE}/signin"
+        state.inspect(evidence.copy(path = "/signin", names = emptyList()), signin)
+        assertEquals(signin, state.refreshUrl(signin))
+        val previous = state.current()
+        assertEquals(settingsUrl, state.beginConfirmation())
+        assertFalse(state.accepts(previous))
+        assertEquals(BrowserLoginAction.OpenSettings, state.inspect(evidence, settingsUrl))
+        state.navigated()
+        assertEquals(BrowserLoginAction.Confirm("fixture_user"), state.inspect(evidence, settingsUrl))
+    }
+
+    @Test fun manualConfirmationDoesNotTreatLoginTwoFactorOrChallengeAsSuccess(): Unit {
+        val state = WebLoginBrowserState()
+        state.initialize { }
+        assertEquals(settingsUrl, state.beginConfirmation())
+        assertEquals(BrowserLoginAction.Wait(BrowserLoginReason.LOGIN_REQUIRED), state.inspect(evidence.copy(path = "/signin", loginForm = true), "${WebLoginPage.BASE}/signin"))
+        assertEquals(settingsUrl, state.beginConfirmation())
+        assertEquals(BrowserLoginAction.Wait(BrowserLoginReason.LOGIN_REQUIRED), state.inspect(evidence.copy(path = "/2fa"), "${WebLoginPage.BASE}/2fa"))
+        assertEquals(settingsUrl, state.beginConfirmation())
+        assertEquals(BrowserLoginAction.Wait(BrowserLoginReason.CHALLENGE), state.inspect(evidence.copy(challenge = true), settingsUrl))
+    }
+
+    @Test fun manualConfirmationRecoversFromDocumentFailureButPreservesExpectedAccount(): Unit {
+        val state = WebLoginBrowserState()
+        state.initialize { }
+        state.inspect(evidence, settingsUrl)
+        val previous = state.current()
+        state.failed()
+        assertEquals(settingsUrl, state.beginConfirmation())
+        assertFalse(state.accepts(previous))
+        assertTrue(state.accepts(state.current()))
+        assertEquals(BrowserLoginAction.Wait(BrowserLoginReason.ACCOUNT_MISMATCH), state.inspect(evidence.copy(names = listOf("other")), settingsUrl))
+        assertEquals(BrowserLoginAction.Confirm("fixture_user"), state.inspect(evidence, settingsUrl))
+    }
+
+    @Test fun manualConfirmationCannotNavigateBeforeInitializationDuringResetOrAfterRelease(): Unit {
+        val state = WebLoginBrowserState()
+        assertNull(state.beginConfirmation())
+        state.initialize { }
+        val reset = state.beginReset()
+        assertNull(state.beginConfirmation())
+        assertEquals(reset, state.current())
+        state.finishReset(reset) { }
+        state.release()
+        val released = state.current()
+        assertNull(state.beginConfirmation())
+        assertEquals(released, state.current())
+    }
+
     @Test fun observationWakeupsAreBoundedAndInvalidatedByNavigationAndRelease(): Unit {
         val state = WebLoginBrowserState()
         state.initialize { }

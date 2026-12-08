@@ -55,6 +55,13 @@ internal class WebLoginBrowserState {
         "${WebLoginPage.BASE}/settings"
     } else current?.takeIf(WebLoginPage::isSite) ?: "${WebLoginPage.BASE}/signin"
 
+    /** Explicit confirmation does not depend on recognizing the current page's account navigation. */
+    fun beginConfirmation(): String? {
+        if (!initialized || released || resetting) return null
+        navigated()
+        return "${WebLoginPage.BASE}/settings"
+    }
+
     /** One automatic, cache-free settings GET per account candidate; never a navigation loop. */
     fun inspect(evidence: BrowserLoginEvidence, url: String?): BrowserLoginAction {
         if (!accepts(current()) || !WebLoginPage.isSite(url)) return BrowserLoginAction.Wait(null)
