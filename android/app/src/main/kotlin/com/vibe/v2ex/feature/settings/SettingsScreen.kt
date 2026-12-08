@@ -450,7 +450,7 @@ fun SettingsScreen(
         V2Card(modifier = Modifier.padding(horizontal = 16.dp)) {
             ValueRow(label = "隐私政策", value = "", onClick = {
                 context.startActivity(
-                    Intent(Intent.ACTION_VIEW, "https://xinghelee.github.io/v2ex/privacy.html".toUri()),
+                    Intent(Intent.ACTION_VIEW, "https://github.com/goxofy/v2ex/blob/main/docs/privacy.md".toUri()),
                 )
             })
             InsetDivider()

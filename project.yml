@@ -12,7 +12,6 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    DEVELOPMENT_TEAM: "99LYH6FNPS"
     CODE_SIGN_STYLE: Automatic
     MARKETING_VERSION: "1.2.0"
     CURRENT_PROJECT_VERSION: "15"

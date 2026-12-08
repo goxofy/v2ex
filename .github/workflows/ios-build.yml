@@ -1,4 +1,4 @@
-# 仅手动构建 iOS，不改变既有 TestFlight 流程，也不在每次 push 时消耗 macOS runner。
+# 仅手动构建 iOS，不发布 TestFlight 或 Release，也不在每次 push 时消耗 macOS runner。
 # IPA 未签名，需要自行签名后安装；Android 使用独立的 android-build.yml。
 name: Build iOS App
 

@@ -18,6 +18,13 @@ internal class WebLoginBrowserState {
     private var generation = 0L
     private var documentFailed = false
     private var expectedUsername: String? = null
+    private var observations = 0
+
+    fun observe(token: Long): Boolean {
+        if (!accepts(token) || observations >= 64) return false
+        observations++
+        return true
+    }
 
     fun initialize(load: () -> Unit): Unit {
         if (initialized || released || resetting) return
@@ -29,6 +36,7 @@ internal class WebLoginBrowserState {
         if (!resetting) {
             generation++
             documentFailed = false
+            observations = 0
         }
         return generation
     }
@@ -51,7 +59,7 @@ internal class WebLoginBrowserState {
     fun inspect(evidence: BrowserLoginEvidence, url: String?): BrowserLoginAction {
         if (!accepts(current()) || !WebLoginPage.isSite(url)) return BrowserLoginAction.Wait(null)
         if (evidence.challenge) return BrowserLoginAction.Wait(BrowserLoginReason.CHALLENGE)
-        if (evidence.loginForm || evidence.path in listOf("/signin", "/2fa")) {
+        if (evidence.loginForm || evidence.path == "/2fa") {
             expectedUsername = null
             return BrowserLoginAction.Wait(BrowserLoginReason.LOGIN_REQUIRED)
         }

@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		A203918D4F124BCC87CE1121 /* WebLoginState.swift in Sources */ = {isa = PBXBuildFile; fileRef = A203918D4F124BCC87CE1122 /* WebLoginState.swift */; };
+		A203918D4F124BCC87CE1123 /* WebLoginTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A203918D4F124BCC87CE1124 /* WebLoginTests.swift */; };
 		6DED5757487E499B95892313 /* UploadImagePreparationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C51887E6BFDE1303477EA8F /* UploadImagePreparationTests.swift */; };
 		A8115142BA810376FD2EBB04 /* ImgurUploadTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27E627C8BBB891E28AE404E8 /* ImgurUploadTests.swift */; };
 		D034BCD90DAE7B903FA1E50F /* ImageInsertionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 317DDC081D89DFA8DDCA06E1 /* ImageInsertionTests.swift */; };
@@ -105,6 +107,8 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		A203918D4F124BCC87CE1122 /* WebLoginState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebLoginState.swift; sourceTree = "<group>"; };
+		A203918D4F124BCC87CE1124 /* WebLoginTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebLoginTests.swift; sourceTree = "<group>"; };
 		9C51887E6BFDE1303477EA8F /* UploadImagePreparationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UploadImagePreparationTests.swift; sourceTree = "<group>"; };
 		27E627C8BBB891E28AE404E8 /* ImgurUploadTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImgurUploadTests.swift; sourceTree = "<group>"; };
 		317DDC081D89DFA8DDCA06E1 /* ImageInsertionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageInsertionTests.swift; sourceTree = "<group>"; };
@@ -251,6 +255,7 @@
 				B4E48F75EBEB1FD7175DE385 /* ImgurSettingsView.swift */,
 				DE43160F1E2E5D55DFDD961B /* V2EXLoginView.swift */,
 				599F3445401BCF070618A7AD /* WebLoginView.swift */,
+				A203918D4F124BCC87CE1122 /* WebLoginState.swift */,
 			);
 			path = Settings;
 			sourceTree = "<group>";
@@ -363,6 +368,7 @@
 				88A4743BB56BF8215D1A511D /* CustomEndpointTests.swift */,
 				277100A13A4163C35603227F /* NodeFollowingTests.swift */,
 				A203918D4F124BCC87CE1104 /* ReplySubmissionTests.swift */,
+				A203918D4F124BCC87CE1124 /* WebLoginTests.swift */,
 				9C51887E6BFDE1303477EA8F /* UploadImagePreparationTests.swift */,
 				27E627C8BBB891E28AE404E8 /* ImgurUploadTests.swift */,
 				317DDC081D89DFA8DDCA06E1 /* ImageInsertionTests.swift */,
@@ -491,11 +497,9 @@
 				LastUpgradeCheck = 1430;
 				TargetAttributes = {
 					61636AB3AA1E94F88D1152DF = {
-						DevelopmentTeam = 99LYH6FNPS;
 						ProvisioningStyle = Automatic;
 					};
 					737E4BB7B09C72322A1F7E5C = {
-						DevelopmentTeam = 99LYH6FNPS;
 						ProvisioningStyle = Automatic;
 					};
 				};
@@ -607,6 +611,7 @@
 				F991CEA5C9E8EAE79B17F95A /* TopicMoveStore.swift in Sources */,
 				655725183A6299105A8DA4BA /* HomeTabsStore.swift in Sources */,
 				B853F2282EDDB3C31B184BE6 /* WebLoginView.swift in Sources */,
+				A203918D4F124BCC87CE1121 /* WebLoginState.swift in Sources */,
 				DFB8FC333605447066D1C8E8 /* iOS26Compat.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -619,6 +624,7 @@
 				AA20419B760ADE73BA40DB20 /* CustomEndpointTests.swift in Sources */,
 				F44719FC901CC893180C53B3 /* NodeFollowingTests.swift in Sources */,
 				A203918D4F124BCC87CE1103 /* ReplySubmissionTests.swift in Sources */,
+				A203918D4F124BCC87CE1123 /* WebLoginTests.swift in Sources */,
 				6DED5757487E499B95892313 /* UploadImagePreparationTests.swift in Sources */,
 				A8115142BA810376FD2EBB04 /* ImgurUploadTests.swift in Sources */,
 				D034BCD90DAE7B903FA1E50F /* ImageInsertionTests.swift in Sources */,
@@ -731,7 +737,6 @@
 				COPY_PHASE_STRIP = NO;
 				CURRENT_PROJECT_VERSION = 49;
 				DEBUG_INFORMATION_FORMAT = dwarf;
-				DEVELOPMENT_TEAM = 99LYH6FNPS;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
@@ -818,7 +823,6 @@
 				COPY_PHASE_STRIP = NO;
 				CURRENT_PROJECT_VERSION = 49;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
-				DEVELOPMENT_TEAM = 99LYH6FNPS;
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;

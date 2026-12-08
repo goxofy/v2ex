@@ -2,6 +2,8 @@ package com.vibe.v2ex.feature.account
 
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
+import android.os.SystemClock
+import android.webkit.JavascriptInterface
 import android.webkit.CookieManager
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -47,6 +49,22 @@ import com.vibe.v2ex.data.remote.VerifiedBrowserLogin
 import com.vibe.v2ex.data.remote.WebLoginPage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+
+/** No page data or credentials cross this bridge; all evidence is re-read from the main frame. */
+private class LoginDOMObserver(private val wakeup: (Long) -> Unit) {
+    private var lastWakeup: Long = 0
+
+    @JavascriptInterface
+    @Synchronized
+    fun changed(raw: String): Unit {
+        if (raw.length > 20) return
+        val token = raw.toLongOrNull() ?: return
+        val now = SystemClock.uptimeMillis()
+        if (now - lastWakeup < 200) return
+        lastWakeup = now
+        wakeup(token)
+    }
+}
 
 /** A real WebView browser session; challenges and two-factor authentication remain interactive. */
 @SuppressLint("SetJavaScriptEnabled")
@@ -165,9 +183,60 @@ fun WebLoginScreen(
                             setAcceptCookie(true)
                             setAcceptThirdPartyCookies(loginView, true)
                         }
+                        var readyToken: Long? = null
+                        var checkingToken: Long? = null
+                        fun inspectPage(token: Long): Unit {
+                            val view = loginView
+                            val url = view.url
+                            if (readyToken != token || checkingToken == token || !state.accepts(token) ||
+                                browser !== view || candidate != null || !WebLoginPage.isSite(url)) return
+                            checkingToken = token
+                            view.evaluateJavascript(BrowserLoginEvidence.script) { raw ->
+                                if (checkingToken == token) checkingToken = null
+                                if (!state.accepts(token) || browser !== view || view.url != url || candidate != null) return@evaluateJavascript
+                                val evidence = BrowserLoginEvidence.fromJavascript(raw)
+                                if (evidence == null) {
+                                    message = "无法读取网页登录状态，请刷新重试。[DOM_READ]"
+                                    return@evaluateJavascript
+                                }
+                                when (val action = state.inspect(evidence, url)) {
+                                    BrowserLoginAction.OpenSettings -> {
+                                        // Stay in this verified browser; do not switch to OkHttp.
+                                        state.navigated()
+                                        message = "正在当前浏览器中确认设置页…"
+                                        view.loadUrl("${WebLoginPage.BASE}/settings", mapOf("Cache-Control" to "no-cache"))
+                                    }
+                                    is BrowserLoginAction.Wait -> message = action.reason?.message
+                                    is BrowserLoginAction.Confirm -> {
+                                        val cookies = CookieManager.getInstance()
+                                        val cookie = cookies.getCookie("${WebLoginPage.BASE}/settings").orEmpty()
+                                        val confirmed = VerifiedBrowserLogin.confirm(evidence, action.username, url, cookie, view.settings.userAgentString) {
+                                            state.accepts(token) && browser === view && view.url == url
+                                        }
+                                        if (confirmed == null) {
+                                            message = "设置页已加载，但会话数据不完整，请刷新重试。[SESSION_DATA]"
+                                        } else {
+                                            cookies.flush()
+                                            candidate = confirmed
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        addJavascriptInterface(LoginDOMObserver { token ->
+                            loginView.post {
+                                // A bridge notification is only a wake-up, never authentication proof.
+                                if (readyToken == token && browser === loginView && WebLoginPage.isSite(loginView.url) && state.observe(token)) {
+                                    inspectPage(token)
+                                }
+                            }
+                        }, "V2EXLoginObserver")
                         webViewClient = object : WebViewClient() {
                             override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?): Unit {
                                 state.navigated()
+                                readyToken = null
+                                checkingToken = null
                                 candidate = null
                                 message = null
                                 super.onPageStarted(view, url, favicon)
@@ -176,37 +245,10 @@ fun WebLoginScreen(
                             override fun onPageFinished(view: WebView, url: String?): Unit {
                                 super.onPageFinished(view, url)
                                 val token = state.current()
-                                if (!state.accepts(token) || candidate != null || !WebLoginPage.isSite(url) || view.url != url) return
-                                view.evaluateJavascript(BrowserLoginEvidence.script) { raw ->
-                                    if (!state.accepts(token) || browser !== view || view.url != url || candidate != null) return@evaluateJavascript
-                                    val evidence = BrowserLoginEvidence.fromJavascript(raw)
-                                    if (evidence == null) {
-                                        message = "无法读取网页登录状态，请刷新重试。[DOM_READ]"
-                                        return@evaluateJavascript
-                                    }
-                                    when (val action = state.inspect(evidence, url)) {
-                                        BrowserLoginAction.OpenSettings -> {
-                                            // Stay in this verified browser; do not switch to OkHttp.
-                                            state.navigated()
-                                            message = "正在当前浏览器中确认设置页…"
-                                            view.loadUrl("${WebLoginPage.BASE}/settings", mapOf("Cache-Control" to "no-cache"))
-                                        }
-                                        is BrowserLoginAction.Wait -> message = action.reason?.message
-                                        is BrowserLoginAction.Confirm -> {
-                                            val cookies = CookieManager.getInstance()
-                                            val cookie = cookies.getCookie("${WebLoginPage.BASE}/settings").orEmpty()
-                                            val confirmed = VerifiedBrowserLogin.confirm(evidence, action.username, url, cookie, view.settings.userAgentString) {
-                                                state.accepts(token) && browser === view && view.url == url
-                                            }
-                                            if (confirmed == null) {
-                                                message = "设置页已加载，但会话数据不完整，请刷新重试。[SESSION_DATA]"
-                                            } else {
-                                                cookies.flush()
-                                                candidate = confirmed
-                                            }
-                                        }
-                                    }
-                                }
+                                if (!state.accepts(token) || browser !== view || view.url != url || !WebLoginPage.isSite(url)) return
+                                readyToken = token
+                                view.evaluateJavascript(BrowserLoginEvidence.observationScript(token), null)
+                                inspectPage(token)
                             }
 
                             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError): Unit {
@@ -250,6 +292,7 @@ fun WebLoginScreen(
                         browser = null
                         browserReady = false
                     }
+                    view.removeJavascriptInterface("V2EXLoginObserver")
                     view.stopLoading()
                     view.destroy()
                 },

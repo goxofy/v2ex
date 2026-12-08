@@ -1,5 +1,25 @@
 # Regression checks
 
+## 网页登录
+
+```sh
+python3 tests/check-reply-submission.py
+python3 tests/check-web-login-ui.py --device <iOS-simulator-uuid>
+./android/gradlew -p android --no-daemon testDebugUnitTest assembleDebug lintDebug
+```
+
+Swift runner 包含 `WebLoginTests`；Android 包含 `BrowserLoginEvidenceTest`、`WebLoginBrowserStateTest` 和现有 verifier 测试。覆盖同址 `/signin`、设置页确认、导航账号不依赖旧 CSS class、正文作者不能冒充账号、2FA/挑战/错误响应、同源边界、账号变化、导航代次、关闭后迟到回调及有限次检测。
+
+`check-web-login-ui.py` 需要 Xcode、xcodegen 和 iOS 18+ 模拟器。它用生产 `WebLoginView` / `WebLoginState` 编译独立测试壳，访问本机 loopback 合成页面：同址 DOM 更新后保存一次并关闭、已有登录会话、挑战页、2FA、HTTP 错误、账号改变、正文作者冒充。不会访问 V2EX、读取真实凭据或发帖。工程与构建文件位于临时目录（设置了 `CLAUDE_JOB_DIR` 时使用其 `tmp`）。它不等于完整 App 或真实 Cloudflare 验收；Android JVM 测试也不等于 WebView 设备测试。
+
+设备验收时，用自己的账号完成一次有意的网页登录：
+
+1. 正常登录后应自动返回 App，账号正确；退出并重开确认页，不应出现旧回调保存。
+2. 需要验证码或两步验证时，页面保持可操作，完成前不能显示已登录。
+3. 网页已经登录却未返回时，iOS 点“重新确认”、Android 点“刷新”；只执行只读 GET，不重发登录 POST。
+4. 网络断开、挑战或账号不一致时应保留浏览器并显示原因，不写入半登录会话。
+5. 不要为了测试主动触发限流，不要在反馈中附带 Cookie、密码、验证码或私人抓包。
+
 ## Reply submission
 
 ```sh

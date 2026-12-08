@@ -23,6 +23,29 @@ class BrowserLoginEvidenceTest {
         isCurrent: () -> Boolean = { true },
     ): VerifiedBrowserLogin? = VerifiedBrowserLogin.confirm(value, username, url, cookie, userAgent, isCurrent)
 
+    @Test fun accountNavigationDoesNotDependOnLegacyLinkClasses(): Unit {
+        assertNotNull(confirm(evidence(settings.replace("class=\"top\"", "class=\"account-link\""))))
+        assertNotNull(confirm(evidence(settings.replace("class=\"top\"", ""))))
+        assertNull(confirm(evidence("<div class='reply_content'>${settings.replace("class=\"top\"", "")}</div>")))
+        assertNull(confirm(evidence(settings.replace("id=\"Top\"", "id=\"Main\""))))
+    }
+
+    @Test fun trailingSlashLoginFormCannotMasqueradeAsSettings(): Unit {
+        for (path in listOf("/signin/", "/2fa/")) {
+            assertNull(confirm(evidence("<form action='$path'></form>$settings")))
+        }
+        assertNotNull(confirm(url = "${WebLoginPage.BASE}/settings/"))
+        assertNull(confirm(value = evidence().copy(path = "/signin")))
+    }
+
+    @Test fun observationBridgeOnlySendsNavigationToken(): Unit {
+        val script = BrowserLoginEvidence.observationScript(123L)
+        assertTrue(script.contains("changed('123')"))
+        assertTrue(script.contains("MutationObserver"))
+        assertFalse(script.contains("document.cookie"))
+        assertFalse(script.contains(".value"))
+    }
+
     @Test fun generalSettingsNeedsNoFormNonceProfileFieldsOrSpecificContainer(): Unit {
         // Synthetic general-tab fixture: deliberately no #Main, form, once, bio or signout link.
         val general = """<nav class="site-nav"><a href="/member/fixture_user">Account</a></nav>

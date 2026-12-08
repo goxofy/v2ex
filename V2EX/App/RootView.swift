@@ -69,7 +69,6 @@ struct RootView: View {
     @State private var showCompose = false
     @State private var homeRequest = HomeOpenRequest(feed: .all)
     @State private var searchRequest = SearchOpenRequest(query: nil)
-    @StateObject private var updateChecker = UpdateChecker()
     @StateObject private var autoOffline = AutoOfflineCoordinator()
 
     /// Debug launch helper — lets automation open a topic directly:
@@ -137,11 +136,6 @@ struct RootView: View {
                 paths[selection, default: NavigationPath()].append(Route.topic(newTopicID))
             }
         }
-        .sheet(item: $updateChecker.availableRelease, onDismiss: {
-            updateChecker.snoozePresentedRelease()
-        }) { release in
-            TestFlightUpdateSheet(release: release)
-        }
         .environmentObject(notifications)
         // UGC 闸门：条款没同意之前，一条用户内容都不给看。
         .fullScreenCover(isPresented: Binding(
@@ -152,10 +146,6 @@ struct RootView: View {
         }
         .task {
             await moderation.flush()
-        }
-        .task(id: isLaunching) {
-            guard !isLaunching else { return }
-            await updateChecker.checkForUpdate()
         }
         .task(id: token.token + ":" + session.cookie) {
             await notifications.refresh(token: token.token, session: session)

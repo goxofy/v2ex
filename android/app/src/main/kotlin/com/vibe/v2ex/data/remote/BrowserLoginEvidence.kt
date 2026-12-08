@@ -17,7 +17,7 @@ internal data class BrowserLoginEvidence(
     fun reason(expectedUsername: String): BrowserLoginReason = when {
         version != 1 -> BrowserLoginReason.SETTINGS_PAGE
         challenge -> BrowserLoginReason.CHALLENGE
-        loginForm || path in listOf("/signin", "/2fa") -> BrowserLoginReason.LOGIN_REQUIRED
+        loginForm || path == "/2fa" -> BrowserLoginReason.LOGIN_REQUIRED
         names.size != 1 || !WebLoginPage.validUsername(names.single()) -> BrowserLoginReason.ACCOUNT_NAVIGATION
         names.single() != expectedUsername -> BrowserLoginReason.ACCOUNT_MISMATCH
         path != "/settings" -> BrowserLoginReason.SETTINGS_PAGE
@@ -55,10 +55,29 @@ internal data class BrowserLoginEvidence(
                 path = "/settings",
                 challenge = document.title().contains("just a moment", true) ||
                     document.title().contains("attention required", true) || document.select("#challenge-form").isNotEmpty(),
-                loginForm = document.select("form[action]").any { local(it.attr("action"))?.encodedPath in listOf("/signin", "/2fa") },
+                loginForm = document.select("form[action]").any { local(it.attr("action"))?.encodedPath?.trimEnd('/') in listOf("/signin", "/2fa") },
                 names = names,
             )
         }
+
+        fun observationScript(token: Long): String = """
+            (function() {
+              if (location.origin !== '${WebLoginPage.BASE}') return;
+              if (window.__v2exLoginObserver) window.__v2exLoginObserver.disconnect();
+              var timer = null, count = 0;
+              var observer = new MutationObserver(function() {
+                if (timer !== null || count >= 64) return;
+                timer = setTimeout(function() {
+                  timer = null;
+                  if (++count >= 64) observer.disconnect();
+                  V2EXLoginObserver.changed('$token');
+                }, 250);
+              });
+              observer.observe(document.documentElement, {subtree: true, childList: true,
+                attributes: true, attributeFilter: ['href', 'action', 'type', 'id', 'class']});
+              window.__v2exLoginObserver = observer;
+            })()
+        """.trimIndent()
 
         val script: String = """
             (function() {
@@ -79,12 +98,13 @@ internal data class BrowserLoginEvidence(
               });
               var title = doc.querySelector('title');
               var challenge = /just a moment|attention required/i.test(title ? title.textContent : '') || !!doc.querySelector('#challenge-form');
+              var path = location.pathname.replace(/\/+$/, '') || '/';
               var loginForm = Array.from(doc.querySelectorAll('form[action]')).some(function(form) {
                 var url = local(form.getAttribute('action'));
-                return url && (url.pathname === '/signin' || url.pathname === '/2fa');
-              });
+                return url && /^\/(signin|2fa)\/?$/.test(url.pathname);
+              }) || (path === '/signin' && !!doc.querySelector('input[type="password"]'));
               return JSON.stringify({version: 1,
-                path: ['/', '/settings', '/signin', '/2fa'].indexOf(location.pathname) >= 0 ? location.pathname : 'other',
+                path: ['/', '/settings', '/signin', '/2fa'].indexOf(path) >= 0 ? path : 'other',
                 challenge: challenge, loginForm: loginForm, names: names});
             })()
         """.trimIndent()
