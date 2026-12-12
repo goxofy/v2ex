@@ -17,13 +17,14 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.CancellationException
 import com.vibe.v2ex.data.repository.FavoritesRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
-import java.io.IOException
+import com.vibe.v2ex.data.remote.catchingRead
+import com.vibe.v2ex.data.remote.requireResult
+import com.vibe.v2ex.data.remote.tokenReadError
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import retrofit2.HttpException
 import javax.inject.Inject
 
 /** 浏览器已确认的会话是否仍可保存。 */
@@ -198,7 +199,7 @@ class AccountViewModel @Inject constructor(
         )
 
         viewModelScope.launch {
-            val result = runCatching { apiV2.me(authorization = "Bearer $candidate") }
+            val result = catchingRead { apiV2.me(authorization = "Bearer $candidate").requireResult() }
 
             // 验证期间如果草稿已被编辑，旧请求的结果不得覆盖新草稿或已存 Token。
             if (_uiState.value.personalAccessToken.filterNot(Char::isWhitespace) != candidate) {
@@ -210,9 +211,8 @@ class AccountViewModel @Inject constructor(
                 return@launch
             }
 
-            result.onSuccess { envelope ->
-                val member = envelope.result
-                if (envelope.success == true && member != null && member.username.isNotBlank()) {
+            result.onSuccess { member ->
+                if (member.username.isNotBlank()) {
                     // 这是候选 Token 唯一的持久化点：服务端验证通过后才替换旧值。
                     secureStore.personalAccessToken = candidate
                     _uiState.value = _uiState.value.copy(
@@ -253,12 +253,6 @@ class AccountViewModel @Inject constructor(
     }
 
     /** 只返回可控文案，不向 UI 传递可能包含请求细节的底层异常信息。 */
-    private fun patValidationErrorMessage(error: Throwable): String = when (error) {
-        is IOException -> "网络连接失败，未更改已保存的 Token，请检查网络后重试"
-        is HttpException -> when (error.code()) {
-            401, 403 -> "Token 无效或权限不足，未更改已保存的 Token"
-            else -> "服务器暂时无法验证 Token，未更改已保存的 Token"
-        }
-        else -> "Token 验证失败，未更改已保存的 Token，请稍后重试"
-    }
+    private fun patValidationErrorMessage(error: Throwable): String =
+        "${tokenReadError(error)} 未更改已保存的 Token。"
 }

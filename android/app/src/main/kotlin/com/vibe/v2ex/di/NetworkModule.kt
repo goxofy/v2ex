@@ -4,6 +4,7 @@ import com.vibe.v2ex.data.datastore.SecureStore
 import com.vibe.v2ex.data.remote.DohDns
 import com.vibe.v2ex.data.remote.PersistentCookieJar
 import com.vibe.v2ex.data.remote.SoV2exApi
+import com.vibe.v2ex.data.remote.TokenApiInterceptor
 import com.vibe.v2ex.data.remote.V2exApiV1
 import com.vibe.v2ex.data.remote.V2exApiV2
 import dagger.Module
@@ -48,21 +49,7 @@ object NetworkModule {
         .dns(dohDns)
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
-        .addInterceptor { chain ->
-            val request = chain.request()
-            // 粘贴的 token 可能夹带换行/空格 — 头部值里出现 0x0a 会让 OkHttp 直接抛异常
-            val token = secureStore.personalAccessToken?.filterNot(Char::isWhitespace)
-            val authorized = if (
-                request.header("Authorization") == null &&
-                !token.isNullOrBlank() &&
-                request.url.encodedPath.contains("/api/v2/")
-            ) {
-                request.newBuilder().header("Authorization", "Bearer $token").build()
-            } else {
-                request
-            }
-            chain.proceed(authorized)
-        }
+        .addInterceptor(TokenApiInterceptor { secureStore.personalAccessToken })
         // Cloudflare fronts /api/*.json with a 5-day max-age and ignores no-cache headers —
         // a genuinely novel URL is the only reliable way to force a fresh response.
         .addInterceptor { chain ->

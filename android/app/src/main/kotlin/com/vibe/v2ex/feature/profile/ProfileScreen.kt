@@ -180,7 +180,13 @@ private fun ProfileAccountSection(
     onRetry: () -> Unit,
 ) {
     when {
-        uiState.isConnected && uiState.member != null -> MemberHeaderCard(uiState.member)
+        uiState.isConnected && uiState.member != null -> {
+            MemberHeaderCard(uiState.member, uiState.memberSource)
+            uiState.error?.let { warning ->
+                Spacer(Modifier.height(8.dp))
+                ProfileErrorCard(warning, onRetry, partial = true)
+            }
+        }
         uiState.isConnected && uiState.isLoading -> ProfileLoadingCard()
         uiState.isConnected && uiState.error != null -> ProfileErrorCard(uiState.error, onRetry)
         uiState.isConnected -> ProfileLoadingCard()
@@ -190,7 +196,7 @@ private fun ProfileAccountSection(
 
 /** 当前 iOS 账号卡：64dp 身份方块、连接状态、会员信息，以及用发丝线隔开的完整简介。 */
 @Composable
-private fun MemberHeaderCard(member: Member) {
+private fun MemberHeaderCard(member: Member, source: String?): Unit {
     val usesLargeText = LocalDensity.current.fontScale >= LARGE_TEXT_FONT_SCALE
     V2Card(modifier = Modifier.padding(horizontal = 16.dp)) {
         Column(
@@ -218,7 +224,7 @@ private fun MemberHeaderCard(member: Member) {
                             style = MaterialTheme.typography.titleLarge,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
-                        ConnectedLabel()
+                        ConnectedLabel(source)
                     } else {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -234,7 +240,7 @@ private fun MemberHeaderCard(member: Member) {
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f, fill = false),
                             )
-                            ConnectedLabel()
+                            ConnectedLabel(source)
                         }
                     }
                     Text(
@@ -261,7 +267,7 @@ private fun MemberHeaderCard(member: Member) {
 }
 
 @Composable
-private fun ConnectedLabel() {
+private fun ConnectedLabel(source: String?): Unit {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -273,7 +279,7 @@ private fun ConnectedLabel() {
             modifier = Modifier.size(13.dp),
         )
         Text(
-            text = "已连接",
+            text = source ?: "已连接",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.primary,
         )
@@ -399,19 +405,19 @@ private fun ProfileLoadingCard() {
 }
 
 @Composable
-private fun ProfileErrorCard(error: String?, onRetry: () -> Unit) {
+private fun ProfileErrorCard(error: String?, onRetry: () -> Unit, partial: Boolean = false): Unit {
     V2Card(modifier = Modifier.padding(horizontal = 16.dp)) {
         Column(
             modifier = Modifier.padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(
-                text = "没能加载个人资料",
+                text = if (partial) "部分数据未更新" else "没能加载个人资料",
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Text(
-                text = "网络或接口暂时不可用，你的登录状态没有改变。",
+                text = "网页登录与 Token 独立，请按下方提示处理后重试读取。",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

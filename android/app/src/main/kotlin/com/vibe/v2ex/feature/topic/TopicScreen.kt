@@ -423,6 +423,7 @@ fun TopicScreen(
                                 ReplyHeaderRow(
                                     count = topic.replies,
                                     warning = uiState.replyWarning,
+                                    onRetryRead = viewModel::refresh,
                                     onlyPoster = uiState.onlyPoster,
                                     onlyMine = uiState.onlyMine,
                                     onToggleOnlyPoster = viewModel::toggleOnlyPoster,
@@ -1069,6 +1070,7 @@ internal fun summaryMarkdown(source: String) = buildAnnotatedString {
 private fun ReplyHeaderRow(
     count: Int,
     warning: String?,
+    onRetryRead: () -> Unit,
     onlyPoster: Boolean,
     onlyMine: Boolean,
     onToggleOnlyPoster: () -> Unit,
@@ -1111,6 +1113,7 @@ private fun ReplyHeaderRow(
                     .background(MaterialTheme.colorScheme.surfaceContainer)
                     .padding(horizontal = 10.dp, vertical = 7.dp),
             )
+            TextButton(onClick = onRetryRead) { Text("重试读取") }
         }
     }
 }
