@@ -2,6 +2,7 @@
 """Exercise production notification sync against an isolated website transport."""
 from pathlib import Path
 import subprocess
+import os
 import tempfile
 root = Path(__file__).resolve().parents[1]
 network = (root / 'V2EX/Networking/V2EXClient.swift').read_text()
@@ -27,7 +28,7 @@ struct V2Notification { enum Kind { case reply }; let id: Int; var member: V2Mem
     func notifications(page: Int, token: String) async throws -> [V2Notification] { [.init(id: 1), .init(id: 2)] }
     func member(username: String) async throws -> V2Member { V2Member(username: username) }
     func deleteNotification(id: Int, token: String) async throws {}
-    func memberBlockHTML(path: String, cookie: String, userAgent: String) async throws -> String {
+    func authenticatedHTML(path: String, cookie: String, userAgent: String) async throws -> String {
         visits.append(path)
         if path == "/notifications" {
             if pause { await withCheckedContinuation { continuation = $0 } }
@@ -91,9 +92,10 @@ checks = r'''
     }
 }
 '''
-with tempfile.TemporaryDirectory() as tmp:
+scratch = str(Path(os.environ['CLAUDE_JOB_DIR']) / 'tmp') if os.environ.get('CLAUDE_JOB_DIR') else None
+with tempfile.TemporaryDirectory(dir=scratch) as tmp:
     source = Path(tmp) / 'checks.swift'
     source.write_text(model + parser + stubs + checks)
     binary = Path(tmp) / 'checks'
-    subprocess.run(['swiftc', '-parse-as-library', '-module-cache-path', '/tmp/v2ex-test-module-cache', str(source), '-o', str(binary)], check=True)
+    subprocess.run(['swiftc', '-parse-as-library', '-module-cache-path', str(Path(tmp) / 'module-cache'), str(source), '-o', str(binary)], check=True)
     subprocess.run([str(binary)], check=True)

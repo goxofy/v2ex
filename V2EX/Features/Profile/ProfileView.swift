@@ -1,42 +1,5 @@
 import SwiftUI
 
-@MainActor
-final class ProfileViewModel: ObservableObject {
-    @Published private(set) var member: V2Member?
-    @Published private(set) var recentTopics: [V2Topic] = []
-    @Published private(set) var isLoading = false
-    @Published private(set) var loadFailed = false
-
-    func load(token: String, sessionUsername: String) async {
-        isLoading = true
-        loadFailed = false
-        defer { isLoading = false }
-
-        guard !token.isEmpty || !sessionUsername.isEmpty else {
-            member = nil
-            recentTopics = []
-            return
-        }
-        do {
-            // Access Token 走 API 2.0 拿当前用户；只有网页会话（cookie）时用
-            // 公开的 v1 接口按用户名查。两种凭证任占其一都算已连接——网页
-            // 登录成功后资料页不该还把人当访客（真机反馈踩过这个坑）。
-            let fresh: V2Member
-            if !token.isEmpty {
-                fresh = try await V2EXClient.shared.currentMember(token: token)
-            } else {
-                fresh = try await V2EXClient.shared.member(username: sessionUsername)
-            }
-            member = fresh
-            recentTopics = (try? await V2EXClient.shared.topics(byMember: fresh.username)) ?? []
-        } catch {
-            // Keep whatever we already have — a transient failure (throttle,
-            // flaky network) must not look like the user signed out.
-            if member == nil { loadFailed = true }
-        }
-    }
-}
-
 struct ProfileView: View {
     @StateObject private var model = ProfileViewModel()
     @EnvironmentObject private var token: TokenStore
@@ -131,13 +94,19 @@ struct ProfileView: View {
     private var accountSection: some View {
         if isConnected, let member = model.member {
             profileCard(member)
+            if let warning = model.warning {
+                EmptyStateCard(icon: "exclamationmark.triangle", title: "部分数据未更新",
+                               message: warning, actionTitle: "重试") {
+                    Task { await model.load(token: token.token, sessionUsername: session.username) }
+                }
+            }
         } else if isConnected, model.isLoading {
             LoadingCard()
         } else if isConnected, model.loadFailed {
             EmptyStateCard(
                 icon: "wifi.exclamationmark",
                 title: "没能加载个人资料",
-                message: "网络或接口暂时不可用，你的登录状态没有改变。",
+                message: model.warning ?? "资料暂时不可用，已保存的凭证没有改变。",
                 actionTitle: "重试"
             ) {
                 Task { await model.load(token: token.token, sessionUsername: session.username) }
@@ -164,7 +133,7 @@ struct ProfileView: View {
                                 .font(.system(size: 21, weight: .bold))
                                 .kerning(-0.5)
                                 .foregroundStyle(Theme.ink)
-                            Label("已连接", systemImage: "checkmark.circle.fill")
+                            Label(model.usesPublicProfile ? "公开资料" : "Token 账号", systemImage: "person.crop.circle")
                                 .font(Type.label(10))
                                 .foregroundStyle(Theme.accent)
                                 .labelStyle(.titleAndIcon)

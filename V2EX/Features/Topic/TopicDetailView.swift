@@ -747,6 +747,15 @@ struct TopicDetailView: View {
                 EmptyStateCard(icon: "bubble.left", title: "还没有回复")
             }
         } else {
+            if let message = model.repliesErrorMessage {
+                EmptyStateCard(icon: "exclamationmark.triangle", title: "回复可能未更新完整",
+                               message: message, actionTitle: "重试读取") {
+                    Task {
+                        await model.load(id: topicID, token: token.token, cookie: session.cookie,
+                                         cache: topicCache, offline: offline)
+                    }
+                }
+            }
             ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                 VStack(alignment: .leading, spacing: 0) {
                     ReplyRow(
