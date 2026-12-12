@@ -4,6 +4,9 @@ import os
 enum V2EXError: LocalizedError {
     case badStatus(Int)
     case needsToken
+    case tokenRejected
+    case tokenAccessDenied
+    case apiRejected
     case rateLimited(resetAt: Date?)
     case decoding(String)
     case webLogin(String)
@@ -18,6 +21,9 @@ enum V2EXError: LocalizedError {
         switch self {
         case .badStatus(let code): return "服务器返回 \(code)"
         case .needsToken: return "这个功能需要在设置里填入 Personal Access Token"
+        case .tokenRejected: return "Access Token 已失效或被撤销（401），请到 V2EX Token 设置页重新生成，并在应用设置中保存并验证。网页登录与 Token 独立，无需重复发表回复。"
+        case .tokenAccessDenied: return "Token API 访问被拒绝（403），可能是 Token 失效、权限不足、网站访问限制或自定义反代问题。请先在设置中验证 Token；若已过期或被撤销，请重新生成，而不是重复填写旧 Token。"
+        case .apiRejected: return "API 未接受请求，请稍后重试或在设置中验证 Access Token。"
         case .rateLimited(let reset):
             guard let reset else { return "请求过于频繁，请稍后再试" }
             let formatter = DateFormatter()
@@ -46,8 +52,16 @@ extension Error {
 /// API 2.0 wraps every payload in `{success, message, result}`.
 private struct V2Envelope<Value: Decodable>: Decodable {
     let success: Bool?
-    let message: String?
     let result: Value?
+
+    private enum CodingKeys: String, CodingKey { case success, result }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        success = try container.decodeIfPresent(Bool.self, forKey: .success)
+        // Error responses can contain an unrelated result shape. Never decode it as success data.
+        result = success == false ? nil : try container.decodeIfPresent(Value.self, forKey: .result)
+    }
 }
 
 /// V2EX 主站端点，以及 Issue #2 的自定义反代（部分网络环境访问不了 v2ex.com）。
@@ -216,7 +230,7 @@ actor V2EXClient {
     private(set) var rateLimitRemaining: Int?
     private(set) var rateLimitReset: Date?
 
-    init(webSession: URLSession? = nil) {
+    init(webSession: URLSession? = nil, apiSession: URLSession? = nil) {
         let configuration = URLSessionConfiguration.default
         configuration.requestCachePolicy = .useProtocolCachePolicy
         let responseCache = URLCache(memoryCapacity: 8 << 20, diskCapacity: 64 << 20)
@@ -229,7 +243,7 @@ actor V2EXClient {
         #if DEBUG && targetEnvironment(simulator)
         if ModerationReplay.scenario != nil { configuration.protocolClasses = [ModerationReplayProtocol.self] }
         #endif
-        session = URLSession(configuration: configuration)
+        session = apiSession ?? URLSession(configuration: configuration)
         self.responseCache = responseCache
 
         let webConfiguration = URLSessionConfiguration.ephemeral
@@ -456,8 +470,13 @@ actor V2EXClient {
     /// 话题详情：有 token 优先 API 2.0（维护中的接口，数据新鲜），
     /// 2.0 失败或无 token 回退 1.0。
     func topic(id: Int, token: String = "") async throws -> V2Topic {
-        if !token.isEmpty, let v2 = try? await topicV2(id: id, token: token) {
-            return v2
+        if !token.isEmpty {
+            do {
+                return try await topicV2(id: id, token: token)
+            } catch {
+                if error.isCancellation { throw error }
+                try Task.checkCancellation()
+            }
         }
         return try await topicV1(id: id)
     }
@@ -533,7 +552,7 @@ actor V2EXClient {
         var request = try makeRequest(path: "/api/v2/notifications/\(id)", query: [:])
         request.httpMethod = "DELETE"
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        _ = try await perform(request)
+        _ = try await perform(request, tokenAPI: true)
     }
 
     func currentMember(token: String) async throws -> V2Member {
@@ -784,11 +803,12 @@ actor V2EXClient {
         guard !token.isEmpty else { throw V2EXError.needsToken }
         var request = try makeRequest(path: path, query: query)
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        let data = try await perform(request)
+        let data = try await perform(request, tokenAPI: true)
 
         let envelope = try decode(V2Envelope<T>.self, from: data)
+        guard envelope.success != false else { throw V2EXError.apiRejected }
         guard let result = envelope.result else {
-            throw V2EXError.decoding(envelope.message ?? "接口没有返回内容")
+            throw V2EXError.decoding("接口没有返回内容")
         }
         return result
     }
@@ -813,13 +833,15 @@ actor V2EXClient {
         return request
     }
 
-    private func perform(_ request: URLRequest) async throws -> Data {
+    private func perform(_ request: URLRequest, tokenAPI: Bool = false) async throws -> Data {
+        try Task.checkCancellation()
         let (data, response) = try await session.data(for: request)
-        try validate(response)
+        try Task.checkCancellation()
+        try validate(response, tokenAPI: tokenAPI)
         return data
     }
 
-    private func validate(_ response: URLResponse) throws {
+    private func validate(_ response: URLResponse, tokenAPI: Bool = false) throws {
         guard let http = response as? HTTPURLResponse else { return }
 
         if let remaining = http.value(forHTTPHeaderField: "X-Rate-Limit-Remaining") {
@@ -831,7 +853,8 @@ actor V2EXClient {
 
         switch http.statusCode {
         case 200...299: return
-        case 401, 403: throw V2EXError.needsToken
+        case 401 where tokenAPI: throw V2EXError.tokenRejected
+        case 403 where tokenAPI: throw V2EXError.tokenAccessDenied
         case 429: throw V2EXError.rateLimited(resetAt: rateLimitReset)
         default: throw V2EXError.badStatus(http.statusCode)
         }
@@ -841,8 +864,8 @@ actor V2EXClient {
         do {
             return try decoder.decode(type, from: data)
         } catch {
-            let preview = String(data: data.prefix(160), encoding: .utf8) ?? ""
-            throw V2EXError.decoding("\(error.localizedDescription) \(preview)")
+            // Server bodies and decoding debug descriptions can contain credentials or private content.
+            throw V2EXError.decoding("接口返回的数据格式不符合预期")
         }
     }
 }

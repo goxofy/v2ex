@@ -1,4 +1,5 @@
 import Foundation
+import Combine
 
 @MainActor
 final class TopicDetailViewModel: ObservableObject {
@@ -27,6 +28,12 @@ final class TopicDetailViewModel: ObservableObject {
     /// subscription can lapse, and a stale badge is worse than none.
     @Published private(set) var proMembers: Set<String> = []
     @Published var filter: ReplyFilter = .byFloor
+
+    private let client: V2EXClient
+
+    init(client: V2EXClient = .shared) {
+        self.client = client
+    }
 
     private var rawReplies: [V2Reply] = []
     private var appendBlocksByIndex: [Int: [ContentBlock]] = [:]
@@ -153,10 +160,12 @@ final class TopicDetailViewModel: ObservableObject {
 
         let fetchedTopic: V2Topic
         do {
-            fetchedTopic = try await V2EXClient.shared.topic(id: id, token: token)
+            fetchedTopic = try await client.topic(id: id, token: token)
+            try Task.checkCancellation()
             if topic != fetchedTopic { setTopic(fetchedTopic) }
             loadedFromOffline = false
         } catch {
+            guard !error.isCancellation, !Task.isCancelled else { return }
             if topic == nil {
                 errorMessage = (error as? V2EXError)?.errorDescription ?? error.localizedDescription
             }
@@ -165,59 +174,37 @@ final class TopicDetailViewModel: ObservableObject {
 
         // The webpage request runs alongside the replies requests. Cached
         // extras remain visible until this completes.
-        async let fetchedExtras = try? await V2EXClient.shared.topicPageExtras(id: id, cookie: cookie)
+        async let fetchedExtras = try? await client.topicPageExtras(id: id, cookie: cookie)
 
         // Replies are a separate request — a failure here must not masquerade
         // as "no replies" on a thread that clearly has some.
+        var canSaveSnapshot = false
         do {
-            let fetchedReplies: [V2Reply]
-            if !token.isEmpty {
-                // API 2.0 is the maintained surface — v1's replies endpoint
-                // returns stale/empty data for recent threads, so don't gate
-                // it behind the 100-reply long-thread heuristic.
-                // 热门帖分页并行拉取（各页独立），再按 id 恢复时间顺序。
-                let total = fetchedTopic.replies
-                // v2 replies 每页固定 20 条（实测 p=1 返回 20 条），不是 100 条。
-                // 按 100 算页数会把 >20 回复的帖子的最新评论丢在未请求的页里。
-                // 20 页 × 20 条 = 400 条封顶，覆盖绝大多数帖子。
-                let pageCount = min(20, max(1, Int(ceil(Double(total) / 20.0))))
-                var collected: [V2Reply] = []
-                try await withThrowingTaskGroup(of: [V2Reply].self) { group in
-                    for page in 1...pageCount {
-                        group.addTask {
-                            try await V2EXClient.shared.topicRepliesPaged(id: id, page: page, token: token)
-                        }
-                    }
-                    for try await batch in group {
-                        collected.append(contentsOf: batch)
-                    }
-                }
-                var repliesByID: [Int: V2Reply] = [:]
-                for reply in collected { repliesByID[reply.id] = reply }
-                fetchedReplies = repliesByID.values.sorted { $0.id < $1.id }
-            } else {
-                fetchedReplies = try await V2EXClient.shared.replies(topicID: id)
-            }
-
-            // An old API response can be empty or partial for recent threads.
-            // Keep a more complete cached reply list instead of regressing it.
-            let responseLooksIncomplete = !rawReplies.isEmpty
-                && fetchedReplies.count < rawReplies.count
+            let result = try await client.readReplies(
+                topicID: id, expectedCount: fetchedTopic.replies, token: token
+            )
+            try Task.checkCancellation()
+            let fetchedReplies = result.keepingMoreComplete(rawReplies)
+            let responseLooksIncomplete = fetchedReplies.count < rawReplies.count
                 && fetchedTopic.replies >= rawReplies.count
             if !responseLooksIncomplete, fetchedReplies != rawReplies {
                 setReplies(fetchedReplies, authorName: fetchedTopic.authorName)
             }
+            repliesErrorMessage = result.warning
+            canSaveSnapshot = result.isComplete && !responseLooksIncomplete
         } catch {
-            repliesErrorMessage = (error as? V2EXError)?.errorDescription ?? error.localizedDescription
+            guard !error.isCancellation, !Task.isCancelled else { return }
+            repliesErrorMessage = error.localizedDescription
         }
 
         // Persist API data as soon as it is complete; the webpage extras can
         // legitimately take longer or time out independently.
-        saveCache(to: cache)
+        if canSaveSnapshot { saveCache(to: cache) }
 
         // 浏览数与附言都来自同一个话题页 —— 一次网页抓取解析两者，
         // 避免热门帖串行发两个网页请求拖慢首屏。
         if let extras = await fetchedExtras {
+            guard !Task.isCancelled else { return }
             var changed = false
             if let views = extras.views, views != topicViews {
                 topicViews = views
@@ -228,7 +215,7 @@ final class TopicDetailViewModel: ObservableObject {
                 changed = true
             }
             if extras.proMembers != proMembers { proMembers = extras.proMembers }
-            if changed { saveCache(to: cache) }
+            if changed && canSaveSnapshot { saveCache(to: cache) }
         }
     }
 

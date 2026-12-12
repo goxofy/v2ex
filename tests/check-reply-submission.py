@@ -18,6 +18,8 @@ def main() -> None:
         sources.mkdir(parents=True)
         tests.mkdir(parents=True)
         for name in ["Networking/V2EXClient.swift", "Networking/ReplySubmission.swift",
+                     "Networking/ReplyReadService.swift", "Features/Profile/ProfileViewModel.swift",
+                     "Features/Topic/TopicDetailViewModel.swift",
                      "Networking/HTMLContent.swift", "Networking/ImgurImageLink.swift", "Models/Models.swift",
                      "Networking/ImgurUploadClient.swift", "Features/Compose/ImageTextInsertion.swift",
                      "Features/Compose/ImageUploadCoordinator.swift", "Features/Compose/UploadImagePreparation.swift",
@@ -28,8 +30,9 @@ def main() -> None:
                      "Networking/FollowingService.swift", "Features/Home/HomeViewModel.swift",
                      "Features/Home/HomeRefreshFeedback.swift", "Features/Home/HomeNodeLayout.swift"]:
             shutil.copy2(root / "V2EX" / name, sources)
-        for name in ["ReplySubmissionTests.swift", "NodeFollowingTests.swift", "TopicMoveTests.swift", "TopicMoveStoreTests.swift", "HomeTabsTests.swift", "FollowingTests.swift", "ImageContentTests.swift", "ImgurUploadTests.swift", "ImageInsertionTests.swift", "UploadImagePreparationTests.swift", "WebLoginTests.swift"]:
+        for name in ["TokenReadTests.swift", "ReplySubmissionTests.swift", "NodeFollowingTests.swift", "TopicMoveTests.swift", "TopicMoveStoreTests.swift", "HomeTabsTests.swift", "FollowingTests.swift", "ImageContentTests.swift", "ImgurUploadTests.swift", "ImageInsertionTests.swift", "UploadImagePreparationTests.swift", "WebLoginTests.swift"]:
             shutil.copy2(root / "V2EXTests" / name, tests)
+        shutil.copy2(root / "tests/fixtures/TopicReadStores.swift", sources)
         (package / "Package.swift").write_text('''// swift-tools-version: 5.9
 import PackageDescription
 let package = Package(

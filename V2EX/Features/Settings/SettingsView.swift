@@ -24,7 +24,7 @@ struct SettingsView: View {
                                 icon: "key",
                                 iconColor: Theme.accent,
                                 title: "Access Token",
-                                subtitle: token.hasToken ? "已连接" : "未设置"
+                                subtitle: token.hasToken ? "已配置" : "未设置"
                             ) { Chevron() }
                         }
                         .buttonStyle(.row)
@@ -501,7 +501,7 @@ struct TokenSetupView: View {
                         Text("Personal Access Token")
                             .font(.system(size: 17, weight: .semibold))
                             .foregroundStyle(Theme.ink)
-                        Text("在 v2ex.com/settings/tokens 生成，用于读取通知、个人资料，以及长贴的分页回复。Token 存在钥匙串里，不会离开设备。")
+                        Text("在 v2ex.com/settings/tokens 生成，用于读取通知、个人资料和分页回复。Token 保存在钥匙串，请求时发送至 V2EX 或你配置的反代。已配置不代表持续有效，可在此重新验证。网页登录使用独立的 Cookie，能发表回复不代表 Token API 可用，两种凭证也可能属于不同账号。")
                             .font(.system(size: 14))
                             .lineSpacing(3)
                             .foregroundStyle(Theme.muted)
@@ -594,7 +594,7 @@ struct TokenSetupView: View {
         do {
             let member = try await V2EXClient.shared.currentMember(token: candidate)
             token.save(candidate)
-            status = .ok("已连接为 \(member.username)")
+            status = .ok("验证通过，已保存为 \(member.username)")
         } catch {
             let message = (error as? V2EXError)?.errorDescription ?? error.localizedDescription
             status = .failed(message)
