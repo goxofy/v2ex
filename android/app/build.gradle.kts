@@ -22,8 +22,8 @@ android {
         applicationId = "com.vibe.v2ex"
         minSdk = 26
         targetSdk = 37
-        versionCode = 16
-        versionName = "1.5"
+        versionCode = 17
+        versionName = "1.6"
 
         vectorDrawables {
             useSupportLibrary = true

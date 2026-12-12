@@ -13,8 +13,8 @@ settings:
   base:
     SWIFT_VERSION: "5.0"
     CODE_SIGN_STYLE: Automatic
-    MARKETING_VERSION: "1.5"
-    CURRENT_PROJECT_VERSION: "50"
+    MARKETING_VERSION: "1.6"
+    CURRENT_PROJECT_VERSION: "51"
     ENABLE_USER_SCRIPT_SANDBOXING: YES
 
 # Xcode Cloud 要求共享 scheme(提交到仓库的 xcshareddata/xcschemes),
