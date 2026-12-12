@@ -96,8 +96,10 @@ class AutoOfflineCoordinator @Inject constructor(
                 if (offlineRepository.needsAutomaticRefresh(topic)) {
                     // 单条失败不影响其余话题的离线可用性。
                     topicRepository.loadTopic(topic.id).onSuccess { detail ->
-                        offlineRepository.save(detail.topic, detail.replies, automatic = true)
-                        saved++
+                        if (detail.repliesComplete) {
+                            offlineRepository.save(detail.topic, detail.replies, automatic = true)
+                            saved++
+                        }
                     }
                 }
                 _progress.value = OfflineSyncProgress(index + 1, newest.size)

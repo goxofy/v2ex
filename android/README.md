@@ -24,6 +24,16 @@ APK：`app/build/outputs/apk/release/app-release.apk`。
 - 定时通知受 Android 后台限制，不是实时推送。崩溃日志只保存在本机，不自动上传。
 - 测试和设备验收步骤见 [tests/README.md](../tests/README.md)。
 
+## Token 失效与读取回退回归
+
+`TokenReadTest` 覆盖空 Token 零请求、401/403/429 区分、候选 Token 验证、公开请求不带 Authorization、资料回退保留错误、回复缺页与短页、400 条上限、取消和较完整缓存保留。`ReplySubmissionTest` 覆盖已确认发送后连续两次 Token/公开列表读取失败仍只有一次 POST。
+
+```sh
+./gradlew :app:testDebugUnitTest --tests '*TokenReadTest' --tests '*ReplySubmissionTest'
+```
+
+设备验收：保留有效网页登录，配置后在 V2EX 撤销 Token，再打开「我的」及有回复的话题。应看到明确的 Token 已失效/重新生成提示；公开资料和可读取回复仍可显示。发送一次回复后，即使列表刷新失败，草稿也不应恢复，点「重试读取」只读列表，不重复发送。恢复有效 Token 后重新读取，警告应消失。没有网页登录用户名时，个人资料只显示原 Token 错误，不猜测账号；403 提示验证 Token/检查访问限制，不直接断言已过期。
+
 ## 来源
 
 基于 [xinghelee/v2ex-android](https://github.com/xinghelee/v2ex-android)，导入版本与许可说明见 [UPSTREAM.md](UPSTREAM.md)。

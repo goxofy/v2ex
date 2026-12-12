@@ -24,6 +24,7 @@ import com.vibe.v2ex.data.repository.HistoryRepository
 import com.vibe.v2ex.data.repository.OfflineRepository
 import com.vibe.v2ex.data.repository.TopicPreviewCache
 import com.vibe.v2ex.data.repository.TopicRepository
+import com.vibe.v2ex.data.repository.preservingReplies
 import com.vibe.v2ex.data.repository.TopicSummaryRepository
 import com.vibe.v2ex.designsystem.ContentBlock
 import com.vibe.v2ex.designsystem.htmlToPlainText
@@ -300,21 +301,13 @@ class TopicViewModel @Inject constructor(
             val result = repository.loadTopic(topicId)
             if (generation != refreshGeneration) return@launch
             if (result.isSuccess) {
-                val detail = result.getOrThrow()
-                // 旧接口对新帖可能返回不完整的回复列表 —— 不要用它把更全的缓存挤回去。
-                val looksIncomplete = rawReplies.isNotEmpty() &&
-                    detail.replies.size < rawReplies.size &&
-                    detail.topic.replies >= rawReplies.size
-                val replies = if (looksIncomplete) rawReplies else detail.replies
+                val detail = result.getOrThrow().preservingReplies(rawReplies)
+                val replies = detail.replies
                 val applied = applyDetail(
                     topic = detail.topic,
                     replies = replies,
                     loadedFromOffline = false,
-                    replyWarning = if (looksIncomplete) {
-                        "网络返回的回复少于本地快照，已保留本地较完整版本"
-                    } else {
-                        detail.replyWarning
-                    },
+                    replyWarning = detail.replyWarning,
                     expectedRefreshGeneration = generation,
                 )
                 if (!applied || generation != refreshGeneration) return@launch
@@ -323,7 +316,7 @@ class TopicViewModel @Inject constructor(
                 if (generation != refreshGeneration) return@launch
                 // 打开过就缓存下来 —— 「上飞机前刷一遍首页」靠的就是这条，
                 // 手动保存过的条目由 OfflineRepository.save 保住 manual 身份。
-                offlineRepository.save(detail.topic, replies, automatic = true)
+                if (detail.repliesComplete) offlineRepository.save(detail.topic, replies, automatic = true)
                 if (generation != refreshGeneration) return@launch
                 restoreReadingPosition()
                 if (generation != refreshGeneration) return@launch
@@ -332,7 +325,7 @@ class TopicViewModel @Inject constructor(
                 val error = result.exceptionOrNull()
                 _uiState.update { state ->
                     if (state.topic != null) {
-                        state.copy(isLoading = false)
+                        state.copy(isLoading = false, replyWarning = networkErrors.describe(error, "读取失败，请重试读取，不要重复发表。"))
                     } else {
                         state.copy(isLoading = false, error = networkErrors.describe(error, "加载失败"))
                     }
@@ -971,14 +964,22 @@ class TopicViewModel @Inject constructor(
             _uiState.update { it.copy(message = "回复需要先在「账号」中登录网页会话") }
             return
         }
+        _uiState.update { it.copy(isSendingReply = true) }
         viewModelScope.launch {
-            _uiState.update { it.copy(isSendingReply = true) }
             repository.postReply(topicId, content)
                 .onSuccess {
                     draftSaveJob?.cancel()
-                    draftRepository.forTopic(topicId)?.let { draftRepository.delete(it) }
                     replyDraftId = null
-                    _uiState.update { it.copy(isSendingReply = false, replyDraft = "") }
+                    // Submission is confirmed. Neither draft cleanup nor a failed read may offer it for resubmission.
+                    _uiState.update { it.copy(replyDraft = "", message = "回复已发送，正在刷新列表；若未显示请重试读取，不要重复发表。") }
+                    try {
+                        draftRepository.forTopic(topicId)?.let { draftRepository.delete(it) }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        _uiState.update { it.copy(message = "回复已发送，但本地草稿清理失败，请勿重复发表。") }
+                    }
+                    _uiState.update { it.copy(isSendingReply = false) }
                     refresh()
                 }
                 .onFailure { error ->

@@ -21,6 +21,8 @@ import okhttp3.CookieJar
 import okhttp3.EventListener
 import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
+import okhttp3.MediaType.Companion.toMediaType
+import retrofit2.converter.kotlinx.serialization.asConverterFactory
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -50,6 +52,30 @@ class ReplySubmissionTest {
         client.connectionPool.evictAll()
         client.dispatcher.executorService.shutdown()
         assertTrue("A reply must never be submitted twice", requests.count { it.method == "POST" } <= 1)
+    }
+
+    @Test
+    fun confirmedSubmissionFollowedByExpiredTokenReadsNeverResubmits(): Unit = runBlocking {
+        enqueue(mobilePage())
+        enqueue(mobilePage(reply(101, "alice", "hello")))
+        assertTrue(submit().isSuccess)
+
+        val apiClient = client.newBuilder().addInterceptor(TokenApiInterceptor { "expired" }).build()
+        val retrofit = retrofit2.Retrofit.Builder().baseUrl(server.url("/")).client(apiClient)
+            .addConverterFactory(kotlinx.serialization.json.Json.asConverterFactory("application/json".toMediaType()))
+            .build()
+        val reader = ReplyReadService(retrofit.create(V2exApiV1::class.java), retrofit.create(V2exApiV2::class.java))
+        repeat(2) {
+            server.enqueue(MockResponse.Builder().code(401).body("expired").build())
+            server.enqueue(MockResponse.Builder().code(503).body("unavailable").build())
+            val read = reader.load(42, 2, true)
+            assertFalse(read.complete)
+            assertTrue(read.warning!!.contains(EXPIRED_TOKEN_MESSAGE))
+        }
+        collectRequests()
+        assertEquals(1, requests.count { it.method == "POST" })
+        assertEquals(listOf("GET", "POST", "GET", "GET", "GET", "GET"), requests.map { it.method })
+        assertTrue(requests.take(2).all { it.headers["Authorization"] == null })
     }
 
     @Test

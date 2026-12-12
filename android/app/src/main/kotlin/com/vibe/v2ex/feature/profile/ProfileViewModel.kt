@@ -10,7 +10,8 @@ import com.vibe.v2ex.data.model.Member
 import com.vibe.v2ex.data.model.Topic
 import com.vibe.v2ex.data.moderation.ModerationStore
 import com.vibe.v2ex.data.remote.V2exApiV1
-import com.vibe.v2ex.data.remote.V2exApiV2
+import com.vibe.v2ex.data.remote.ProfileReadService
+import com.vibe.v2ex.data.remote.publicReadError
 import com.vibe.v2ex.data.repository.FavoritesRepository
 import com.vibe.v2ex.data.repository.OfflineRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -72,6 +73,7 @@ data class ProfileUiState(
     /** PAT 或网页会话任占其一就算已连接账号。 */
     val isConnected: Boolean = false,
     val member: Member? = null,
+    val memberSource: String? = null,
     /** 我发布的话题（完整列表；「最近发布」只展示前 4 条，计数用全量）。 */
     val recentTopics: List<Topic> = emptyList(),
     /** 未经过可见性过滤的发布数；资料库总数始终反映底层数据。 */
@@ -92,7 +94,7 @@ data class ProfileUiState(
 
 @HiltViewModel
 class ProfileViewModel @Inject constructor(
-    private val apiV2: V2exApiV2,
+    private val profileReadService: ProfileReadService,
     private val apiV1: V2exApiV1,
     private val secureStore: SecureStore,
     private val favoritesRepository: FavoritesRepository,
@@ -178,6 +180,7 @@ class ProfileViewModel @Inject constructor(
             it.copy(
                 isConnected = credentials.isConnected,
                 member = null,
+                memberSource = null,
                 recentTopics = emptyList(),
                 recentTopicCount = 0,
                 isLoading = false,
@@ -202,6 +205,7 @@ class ProfileViewModel @Inject constructor(
                     it.copy(
                         isConnected = false,
                         member = null,
+                        memberSource = null,
                         recentTopics = emptyList(),
                         recentTopicCount = 0,
                         isLoading = false,
@@ -216,6 +220,7 @@ class ProfileViewModel @Inject constructor(
                 it.copy(
                     isConnected = true,
                     member = it.member.takeIf { canKeepExistingMember },
+                    memberSource = it.memberSource.takeIf { canKeepExistingMember },
                     recentTopics = visibleRecentTopics(),
                     recentTopicCount = rawRecentTopics.size,
                     // Keep an existing member card visible, but expose the
@@ -225,42 +230,17 @@ class ProfileViewModel @Inject constructor(
                     error = null,
                 )
             }
-            val member = try {
-                // 有 PAT 就走 API 2.0 的「当前用户」；只有网页会话（cookie）时退回
-                // 公开的 v1 接口按用户名查 —— 网页登录是安卓的主力登录方式，不能因为
-                // 没配 PAT 就把人当访客。
-                when {
-                    credentials.token != null -> try {
-                        apiV2.me("Bearer ${credentials.token}")
-                            .let { it.result ?: error(it.message ?: "接口没有返回内容") }
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (tokenError: Throwable) {
-                        credentials.sessionUsername?.let { username ->
-                            apiV1.showMember(username)
-                        } ?: throw tokenError
-                    }
-                    credentials.sessionUsername != null -> apiV1.showMember(credentials.sessionUsername)
-                    else -> error("网页会话缺少账号信息，请重新登录")
-                }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (throwable: Throwable) {
-                if (isCurrentRefresh(generation, credentials)) {
-                    _uiState.update {
-                        it.copy(isLoading = false, error = throwable.message ?: "加载个人资料失败")
-                    }
-                }
-                return@launch
-            }
-
+            val read = profileReadService.load(credentials.token, credentials.sessionUsername)
             if (!isCurrentRefresh(generation, credentials)) return@launch
+            _uiState.update { it.copy(isLoading = false, error = read.warning) }
+            val member = read.member ?: return@launch
             val keepsExistingTopics = _uiState.value.member?.username.equals(member.username, ignoreCase = true)
             if (!keepsExistingTopics) rawRecentTopics = emptyList()
             memberCredentials = credentials
             _uiState.update { state ->
                 state.copy(
                     member = member,
+                    memberSource = read.source,
                     recentTopics = visibleRecentTopics(),
                     recentTopicCount = rawRecentTopics.size,
                     isLoading = false,
@@ -280,7 +260,12 @@ class ProfileViewModel @Inject constructor(
             apiV1.topicsByMember(username)
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: Throwable) {
+        } catch (error: Exception) {
+            if (isCurrentRefresh(generation, credentials)) {
+                _uiState.update { state ->
+                    state.copy(error = listOfNotNull(state.error, "最近话题加载失败：${publicReadError(error)}").joinToString(" "))
+                }
+            }
             return
         }
         if (!isCurrentRefresh(generation, credentials)) return
